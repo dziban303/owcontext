@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="MSRAI_Label_c3feb43e-95d4-42a1-ae97-85d136991a95_AI_Disclosure" content="Made with AI">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>owcontext</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@catppuccin/palette@1.8.0/css/catppuccin.css">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css" rel="stylesheet">
+<script>
+for(const k of ['theme','files','sel','extra','presets','opts']){try{const o=localStorage.getItem('ocpcb-'+k);if(o!==null&&localStorage.getItem('owcontext-'+k)===null)localStorage.setItem('owcontext-'+k,o);localStorage.removeItem('ocpcb-'+k);}catch{}}
+const THEME_KEY='owcontext-theme';
+function applyTheme(t){const r=document.documentElement;const f=['latte','frappe','macchiato','mocha'];
+ const dark=t==='system'?matchMedia('(prefers-color-scheme: dark)').matches:(t==='dark'||(f.includes(t)&&t!=='latte'));
+ r.dataset.bsTheme=dark?'dark':'light';
+ const s=getComputedStyle(r);
+ for(const c of ['base','mantle','surface0','text','subtext0','blue','mauve','green']){
+  const v=f.includes(t)?s.getPropertyValue(`--ctp-${t}-${c}`).trim():'';
+  v?r.style.setProperty('--theme-'+c,v):r.style.removeProperty('--theme-'+c);}
+ r.dataset.ctp=f.includes(t)?t:'';}
+applyTheme(localStorage.getItem(THEME_KEY)||'system');
+</script>
+<style>
+[data-ctp]:not([data-ctp=""]) body{background:var(--theme-base);color:var(--theme-text)}
+[data-ctp]:not([data-ctp=""]) .card,[data-ctp]:not([data-ctp=""]) .form-control,[data-ctp]:not([data-ctp=""]) .form-select{background:var(--theme-mantle);color:var(--theme-text);border-color:var(--theme-surface0)}
+[data-ctp]:not([data-ctp=""]) .text-secondary{color:var(--theme-subtext0)!important}
+.tree ul{list-style:none;padding-left:1.1rem;margin:0}
+.tree>ul{padding-left:0}
+.tree li{margin:.1rem 0}
+.node{display:flex;align-items:center;gap:.35rem}
+.node label{cursor:pointer;flex:1;word-break:break-word}
+.node .form-check-input{margin-top:0;flex-shrink:0;width:1.15em;height:1.15em}
+.twisty{width:1.2rem;text-align:center;cursor:pointer;user-select:none;opacity:.7;flex-shrink:0}
+.collapsed>ul{display:none}
+.peek{font-size:.75rem;padding:0 .4rem}
+.size{font-size:.7rem;opacity:.6}
+.filehead{font-weight:600}
+#tree{max-height:65vh;overflow:auto}
+pre.preview{white-space:pre-wrap;max-height:50vh;overflow:auto;font-size:.85rem}
+#output{font-family:var(--bs-font-monospace);font-size:.8rem}
+#copyBtn{font-size:1.2rem}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<div class="container-lg py-3">
+ <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+  <h1 class="h4 m-0 me-auto">owcontext</h1>
+  <select id="theme" class="form-select form-select-sm w-auto">
+   <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+   <option value="latte">Latte</option><option value="frappe">Frappé</option><option value="macchiato">Macchiato</option><option value="mocha">Mocha</option>
+  </select>
+ </div>
+
+ <div class="row g-3">
+  <div class="col-lg-6">
+   <div class="card"><div class="card-body">
+    <div class="d-flex flex-wrap gap-2 mb-2">
+     <label class="btn btn-primary btn-sm mb-0">Load .md files<input id="fileInput" type="file" accept=".md,.markdown,.txt" multiple hidden></label>
+     <button id="clearSel" class="btn btn-outline-secondary btn-sm">Clear selection</button>
+     <button id="collapseAll" class="btn btn-outline-secondary btn-sm">Collapse all</button>
+     <button id="forgetFiles" class="btn btn-outline-danger btn-sm ms-auto">Remove files</button>
+    </div>
+    <input id="filter" class="form-control form-control-sm mb-2" placeholder="Filter headings…">
+    <div class="d-flex flex-wrap gap-2 mb-2 align-items-center">
+     <select id="presetSel" class="form-select form-select-sm w-auto flex-grow-1"><option value="">Presets…</option></select>
+     <button id="presetLoad" class="btn btn-outline-primary btn-sm">Apply</button>
+     <button id="presetSave" class="btn btn-outline-success btn-sm">Save current</button>
+     <button id="presetDel" class="btn btn-outline-danger btn-sm">Delete</button>
+    </div>
+    <div id="drop" class="text-secondary small mb-2">Tip: you can also drag files onto this page. Files and checkboxes are remembered in this browser.</div>
+    <div id="tree" class="tree"></div>
+   </div></div>
+  </div>
+
+  <div class="col-lg-6">
+   <div class="card mb-3"><div class="card-body">
+    <label for="extra" class="form-label fw-semibold">Previous scene / additional context</label>
+    <textarea id="extra" class="form-control" rows="6" placeholder="Anything else the chat needs to know: what happened last scene, what you want next…"></textarea>
+    <div class="form-check mt-2">
+     <input class="form-check-input" type="checkbox" id="stripFm" checked>
+     <label class="form-check-label small" for="stripFm">Clean up Obsidian markup (front matter, comments, [[links]], embeds, URLs)</label>
+    </div>
+    <div class="form-check">
+     <input class="form-check-input" type="checkbox" id="showSrc">
+     <label class="form-check-label small" for="showSrc">Label sections with their source file</label>
+    </div>
+   </div></div>
+
+   <button id="copyBtn" class="btn btn-success w-100 py-3 mb-2">COPY CONTEXT</button>
+   <div id="stats" class="text-secondary small mb-2">Nothing selected</div>
+   <textarea id="output" class="form-control" rows="16" readonly></textarea>
+  </div>
+ </div>
+</div>
+
+<div class="modal fade" id="prevModal" tabindex="-1"><div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+ <div class="modal-header"><h5 class="modal-title" id="prevTitle"></h5><button class="btn-close" data-bs-dismiss="modal"></button></div>
+ <div class="modal-body"><pre class="preview" id="prevBody"></pre></div>
+</div></div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+const LS={files:'owcontext-files',sel:'owcontext-sel',extra:'owcontext-extra',presets:'owcontext-presets',opts:'owcontext-opts'};
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){console.warn('storage full?',e)}};
+let files=load(LS.files,{});            // name -> text
+let selected=new Set(load(LS.sel,[]));  // node ids
+let presets=load(LS.presets,{});
+let trees={};                           // name -> root node
+const $=id=>document.getElementById(id);
+
+// ---------- parsing ----------
+function cleanText(t){
+ if(!$('stripFm').checked) return t;
+ return t.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/,'').replace(/%%[\s\S]*?%%/g,'');
+}
+function parse(name,raw){
+ const lines=raw.replace(/\r\n/g,'\n').split('\n');
+ const root={id:name,file:name,title:name,level:0,start:0,body:[],children:[],parent:null};
+ let cur=root, fence=null; const stack=[root]; const seen={};
+ lines.forEach(line=>{
+  const f=line.match(/^\s*(`{3,}|~{3,})/);
+  if(f){ if(!fence) fence=f[1][0]; else if(f[1][0]===fence) fence=null; }
+  const h=!fence && line.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
+  if(h){
+   const lvl=h[1].length;
+   while(stack.length>1 && stack[stack.length-1].level>=lvl) stack.pop();
+   const parent=stack[stack.length-1];
+   let path=parent.id+' › '+h[2];
+   seen[path]=(seen[path]||0)+1; if(seen[path]>1) path+=' #'+seen[path];
+   cur={id:path,file:name,title:h[2],level:lvl,heading:line,body:[],children:[],parent};
+   parent.children.push(cur); stack.push(cur);
+  } else cur.body.push(line);
+ });
+ return root;
+}
+const ownText=n=>n.body.join('\n');
+const subtreeText=n=>[n.heading,ownText(n),...n.children.map(subtreeText)].filter(x=>x!==undefined).join('\n');
+function walk(n,fn){fn(n);n.children.forEach(c=>walk(c,fn));}
+
+
+// Obsidian/Markdown link cleanup (keeps *italics*, **bold**, code untouched)
+function delinkLine(l){
+ return l
+  .replace(/!\[\[[^\]]*\]\]/g,'')                                   // ![[embeds]]
+  .replace(/!\[[^\]]*\]\([^)]*\)/g,'')                              // ![img](url)
+  .replace(/\[\[([^\]|]*?)(?:\\?\|([^\]]*))?\]\]/g,(m,t,a)=>{          // [[target|alias]]
+     if(a!==undefined&&a.trim()) return a.trim();
+     t=t.replace(/#\^[^#]*$/,'');                                      // drop ^block refs
+     const parts=t.split('#').map(x=>x.trim()).filter(Boolean);
+     return parts.join(' > ');})
+  .replace(/\[([^\]]*)\]\((?:[^()\s]|\([^)]*\))*(?:\s+"[^"]*")?\)/g,'$1')  // [text](url)
+  .replace(/\s\^[A-Za-z0-9-]+\s*$/,'');                              // trailing ^block-id
+}
+function delink(text){
+ if(!$('stripFm').checked) return text;
+ let fence=null;
+ return text.split('\n').map(l=>{
+  const f=l.match(/^\s*(`{3,}|~{3,})/); if(f){fence=fence?null:1;return l;}
+  if(fence) return l;
+  return l.split(/(`[^`]*`)/).map((p,i)=>i%2?p:delinkLine(p)).join('');
+ }).join('\n');
+}
+
+// ---------- tree UI ----------
+function render(){
+ trees={};
+ const tree=$('tree'); tree.innerHTML='';
+ const names=Object.keys(files).sort();
+ if(!names.length){tree.innerHTML='<p class="text-secondary">No files loaded yet. Load one or more Markdown files to get started.</p>';build();return;}
+ const ul=document.createElement('ul');
+ names.forEach(n=>{trees[n]=parse(n,cleanText(files[n]));ul.appendChild(nodeEl(trees[n]));});
+ tree.appendChild(ul); refreshChecks(); build();
+}
+function nodeEl(n){
+ const li=document.createElement('li'); li.dataset.id=n.id;
+ const row=document.createElement('div'); row.className='node';
+ const tw=document.createElement('span'); tw.className='twisty'; tw.textContent=n.children.length?'▾':'';
+ tw.onclick=()=>{li.classList.toggle('collapsed');tw.textContent=li.classList.contains('collapsed')?'▸':'▾';};
+ const cb=document.createElement('input'); cb.type='checkbox'; cb.className='form-check-input';
+ const cid='cb'+Math.random().toString(36).slice(2); cb.id=cid; cb._node=n;
+ cb.onchange=()=>{walk(n,x=>cb.checked?selected.add(x.id):selected.delete(x.id)); persist(); refreshChecks(); build();};
+ const lb=document.createElement('label'); lb.htmlFor=cid;
+ lb.innerHTML=(n.level===0?'<span class="filehead">📄 '+esc(n.title)+'</span>':esc(delink(n.title)));
+ const sz=document.createElement('span'); sz.className='size'; const len=(n.level?subtreeText(n):cleanText(files[n.file])).length;
+ sz.textContent=len>=1000?(len/1000).toFixed(1)+'k':len;
+ const pk=document.createElement('button'); pk.className='btn btn-outline-secondary btn-sm peek'; pk.textContent='👁';pk.title='Preview';
+ pk.onclick=()=>preview(n);
+ row.append(tw,cb,lb,sz,pk); li.appendChild(row);
+ if(n.children.length){const ul=document.createElement('ul');n.children.forEach(c=>ul.appendChild(nodeEl(c)));li.appendChild(ul);
+  if(n.level===0) {li.classList.add('collapsed');tw.textContent='▸';}}
+ return li;
+}
+function refreshChecks(){
+ document.querySelectorAll('#tree input[type=checkbox]').forEach(cb=>{
+  const n=cb._node; let all=true,any=false; walk(n,x=>{selected.has(x.id)?any=true:all=false;});
+  cb.checked=all; cb.indeterminate=any&&!all;
+ });
+}
+function preview(n){
+ $('prevTitle').textContent=n.level?delink(n.id):n.title;
+ $('prevBody').textContent=delink(n.level?subtreeText(n):cleanText(files[n.file]));
+ bootstrap.Modal.getOrCreateInstance($('prevModal')).show();
+}
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// ---------- assembly ----------
+function shift(text,delta){ // re-level headings so output nests under our own structure
+ let fence=null;
+ return text.split('\n').map(l=>{
+  const f=l.match(/^\s*(`{3,}|~{3,})/); if(f){fence=fence?null:1;return l;}
+  if(fence) return l;
+  return l.replace(/^(#{1,6})(\s)/,(m,h,s)=>'#'.repeat(Math.min(6,Math.max(1,h.length+delta)))+s);
+ }).join('\n');
+}
+function emit(n,out,base){
+ // whole subtree selected -> emit once
+ let all=true; walk(n,x=>{if(!selected.has(x.id))all=false;});
+ if(all && n.level>0){out.push(shift(subtreeText(n),base-n.level).trim());return;}
+ if(n.level>0 && selected.has(n.id)){ out.push(shift([n.heading,ownText(n)].join('\n'),base-n.level).trim()); }
+ n.children.forEach(c=>emit(c,out,(n.level>0&&selected.has(n.id))?base+(c.level-n.level):base));
+}
+function build(){
+ const parts=['# Context'];
+ for(const name of Object.keys(trees).sort()){
+  const root=trees[name]; const out=[];
+  let all=true; walk(root,x=>{if(!selected.has(x.id))all=false;});
+  if(all){ out.push(shift(cleanText(files[name]).trim(),1)); }
+  else root.children.forEach(c=>emit(c,out,3));
+  const nonEmpty=out.filter(Boolean);
+  if(nonEmpty.length){
+   if($('showSrc').checked) parts.push('## From '+name.replace(/\.md$/i,''));
+   parts.push(...nonEmpty);
+  }
+ }
+ const extra=$('extra').value.trim();
+ if(extra) parts.push('## Previous Scene / Additional Context\n\n'+extra);
+ const text=parts.length>1?parts.join('\n\n').replace(/\n{3,}/g,'\n\n')+'\n':'';
+ $('output').value=delink(text);
+ const final=$('output').value;
+ $('stats').textContent=text?`${final.length.toLocaleString()} characters • ~${Math.ceil(final.length/4).toLocaleString()} tokens`:'Nothing selected';
+}
+
+// ---------- persistence / events ----------
+function persist(){save(LS.sel,[...selected]);}
+async function addFiles(list){
+ list=Array.from(list||[]); // copy now: the picker's list is emptied when we reset it
+ for(const f of list){ if(/\.(md|markdown|txt)$/i.test(f.name)) files[f.name]=await f.text(); }
+ save(LS.files,files); render();
+}
+$('fileInput').onchange=e=>{addFiles(e.target.files);e.target.value='';};
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>{e.preventDefault();addFiles(e.dataTransfer.files);});
+$('clearSel').onclick=()=>{selected.clear();persist();refreshChecks();build();};
+$('collapseAll').onclick=()=>document.querySelectorAll('#tree li').forEach(li=>{if(li.querySelector('ul')){li.classList.add('collapsed');li.querySelector('.twisty').textContent='▸';}});
+$('forgetFiles').onclick=()=>{if(confirm('Remove all loaded files from this page? (Your originals are untouched.)')){files={};save(LS.files,files);render();}};
+$('extra').value=load(LS.extra,'');
+$('extra').oninput=()=>{save(LS.extra,$('extra').value);build();};
+const opts=load(LS.opts,{stripFm:true,showSrc:false});
+$('stripFm').checked=opts.stripFm;$('showSrc').checked=opts.showSrc;
+$('stripFm').onchange=()=>{save(LS.opts,{stripFm:$('stripFm').checked,showSrc:$('showSrc').checked});render();};
+$('showSrc').onchange=()=>{save(LS.opts,{stripFm:$('stripFm').checked,showSrc:$('showSrc').checked});build();};
+$('filter').oninput=()=>{
+ const q=$('filter').value.toLowerCase();
+ document.querySelectorAll('#tree li').forEach(li=>{
+  const hit=!q||li.dataset.id.toLowerCase().includes(q)||[...li.querySelectorAll('li')].some(c=>c.dataset.id.toLowerCase().includes(q));
+  li.classList.toggle('hidden',!hit); if(q&&hit) li.classList.remove('collapsed');
+ });
+};
+$('copyBtn').onclick=async()=>{
+ build(); const t=$('output').value; if(!t) return;
+ try{await navigator.clipboard.writeText(t);}catch{$('output').select();document.execCommand('copy');}
+ const b=$('copyBtn'); b.textContent='COPIED ✓'; setTimeout(()=>b.textContent='COPY CONTEXT',1500);
+};
+function fillPresets(){const s=$('presetSel');s.innerHTML='<option value="">Presets…</option>'+Object.keys(presets).sort().map(p=>`<option>${esc(p)}</option>`).join('');}
+$('presetSave').onclick=()=>{const n=prompt('Preset name:');if(!n)return;presets[n]=[...selected];save(LS.presets,presets);fillPresets();$('presetSel').value=n;};
+$('presetLoad').onclick=()=>{const n=$('presetSel').value;if(!presets[n])return;selected=new Set(presets[n]);persist();refreshChecks();build();};
+$('presetDel').onclick=()=>{const n=$('presetSel').value;if(n&&confirm('Delete preset "'+n+'"?')){delete presets[n];save(LS.presets,presets);fillPresets();}};
+$('theme').value=localStorage.getItem(THEME_KEY)||'system';
+$('theme').onchange=()=>{localStorage.setItem(THEME_KEY,$('theme').value);applyTheme($('theme').value);};
+fillPresets(); render();
+</script>
+</body>
+</html>
