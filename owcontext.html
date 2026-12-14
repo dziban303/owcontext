@@ -78,7 +78,7 @@ pre.preview{white-space:pre-wrap;max-height:50vh;overflow:auto;font-size:.85rem}
     <textarea id="extra" class="form-control" rows="6" placeholder="Anything else the chat needs to know: what happened last scene, what you want next…"></textarea>
     <div class="form-check mt-2">
      <input class="form-check-input" type="checkbox" id="stripFm" checked>
-     <label class="form-check-label small" for="stripFm">Strip YAML front matter &amp; Obsidian comments</label>
+     <label class="form-check-label small" for="stripFm">Clean up Obsidian markup (front matter, comments, [[links]], embeds, URLs)</label>
     </div>
     <div class="form-check">
      <input class="form-check-input" type="checkbox" id="showSrc">
@@ -138,6 +138,30 @@ const ownText=n=>n.body.join('\n');
 const subtreeText=n=>[n.heading,ownText(n),...n.children.map(subtreeText)].filter(x=>x!==undefined).join('\n');
 function walk(n,fn){fn(n);n.children.forEach(c=>walk(c,fn));}
 
+
+// Obsidian/Markdown link cleanup (keeps *italics*, **bold**, code untouched)
+function delinkLine(l){
+ return l
+  .replace(/!\[\[[^\]]*\]\]/g,'')                                   // ![[embeds]]
+  .replace(/!\[[^\]]*\]\([^)]*\)/g,'')                              // ![img](url)
+  .replace(/\[\[([^\]|]*?)(?:\\?\|([^\]]*))?\]\]/g,(m,t,a)=>{          // [[target|alias]]
+     if(a!==undefined&&a.trim()) return a.trim();
+     t=t.replace(/#\^[^#]*$/,'');                                      // drop ^block refs
+     const parts=t.split('#').map(x=>x.trim()).filter(Boolean);
+     return parts.join(' > ');})
+  .replace(/\[([^\]]*)\]\((?:[^()\s]|\([^)]*\))*(?:\s+"[^"]*")?\)/g,'$1')  // [text](url)
+  .replace(/\s\^[A-Za-z0-9-]+\s*$/,'');                              // trailing ^block-id
+}
+function delink(text){
+ if(!$('stripFm').checked) return text;
+ let fence=null;
+ return text.split('\n').map(l=>{
+  const f=l.match(/^\s*(`{3,}|~{3,})/); if(f){fence=fence?null:1;return l;}
+  if(fence) return l;
+  return l.split(/(`[^`]*`)/).map((p,i)=>i%2?p:delinkLine(p)).join('');
+ }).join('\n');
+}
+
 // ---------- tree UI ----------
 function render(){
  trees={};
@@ -157,7 +181,7 @@ function nodeEl(n){
  const cid='cb'+Math.random().toString(36).slice(2); cb.id=cid; cb._node=n;
  cb.onchange=()=>{walk(n,x=>cb.checked?selected.add(x.id):selected.delete(x.id)); persist(); refreshChecks(); build();};
  const lb=document.createElement('label'); lb.htmlFor=cid;
- lb.innerHTML=(n.level===0?'<span class="filehead">📄 '+esc(n.title)+'</span>':esc(n.title));
+ lb.innerHTML=(n.level===0?'<span class="filehead">📄 '+esc(n.title)+'</span>':esc(delink(n.title)));
  const sz=document.createElement('span'); sz.className='size'; const len=(n.level?subtreeText(n):cleanText(files[n.file])).length;
  sz.textContent=len>=1000?(len/1000).toFixed(1)+'k':len;
  const pk=document.createElement('button'); pk.className='btn btn-outline-secondary btn-sm peek'; pk.textContent='👁';pk.title='Preview';
@@ -174,8 +198,8 @@ function refreshChecks(){
  });
 }
 function preview(n){
- $('prevTitle').textContent=n.level?n.id:n.title;
- $('prevBody').textContent=n.level?subtreeText(n):cleanText(files[n.file]);
+ $('prevTitle').textContent=n.level?delink(n.id):n.title;
+ $('prevBody').textContent=delink(n.level?subtreeText(n):cleanText(files[n.file]));
  bootstrap.Modal.getOrCreateInstance($('prevModal')).show();
 }
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -212,8 +236,9 @@ function build(){
  const extra=$('extra').value.trim();
  if(extra) parts.push('## Previous Scene / Additional Context\n\n'+extra);
  const text=parts.length>1?parts.join('\n\n').replace(/\n{3,}/g,'\n\n')+'\n':'';
- $('output').value=text;
- $('stats').textContent=text?`${text.length.toLocaleString()} characters • ~${Math.ceil(text.length/4).toLocaleString()} tokens`:'Nothing selected';
+ $('output').value=delink(text);
+ const final=$('output').value;
+ $('stats').textContent=text?`${final.length.toLocaleString()} characters • ~${Math.ceil(final.length/4).toLocaleString()} tokens`:'Nothing selected';
 }
 
 // ---------- persistence / events ----------
