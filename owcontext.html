@@ -28,6 +28,7 @@ applyTheme(localStorage.getItem(THEME_KEY)||'system');
 .tree li{margin:.1rem 0}
 .node{display:flex;align-items:center;gap:.35rem}
 .node label{cursor:pointer;flex:1;word-break:break-word}
+.node.self-only label{outline:1px solid var(--theme-blue,#0d6efd);outline-offset:2px;border-radius:.2rem;padding-inline:.2rem}
 .node .form-check-input{margin-top:0;flex-shrink:0;width:1.15em;height:1.15em}
 .twisty{width:1.2rem;text-align:center;cursor:pointer;user-select:none;opacity:.7;flex-shrink:0}
 .collapsed>ul{display:none}
@@ -114,6 +115,26 @@ function cleanText(t){
  if(!$('stripFm').checked) return t;
  return t.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/,'').replace(/%%[\s\S]*?%%/g,'');
 }
+function plainHeading(s){
+ // Headings are used as UI labels and should not expose inline Markdown syntax.
+ return s
+  .replace(/!\[\[([^\]]*)\]\]/g,'$1')                         // ![[embed]]
+  .replace(/!\[([^\]]*)\]\([^)]*\)/g,'$1')                  // ![alt](url)
+  .replace(/\[\[([^\]|]*?)(?:\\?\|([^\]]*))?\]\]/g,(m,t,a)=>a?.trim()||t.split('#')[0].trim())
+  .replace(/\[([^\]]*)\]\((?:[^()\s]|\([^)]*\))*(?:\s+"[^"]*")?\)/g,'$1')
+  .replace(/`([^`]*)`/g,'$1')
+  .replace(/<((?:https?:\/\/|mailto:)[^>]+)>/g,'$1')
+  .replace(/<[^>]+>/g,'')
+  .replace(/(\*\*|__|~~)(.*?)\1/g,'$2')
+  .replace(/(^|[^\w])\*([^*]+)\*(?!\w)/g,'$1$2')
+  .replace(/(^|[^\w])_([^_]+)_(?!\w)/g,'$1$2')
+  .replace(/\\([\\`*_[\]{}()#+.!-])/g,'$1')
+  .replace(/\s+/g,' ').trim();
+}
+function plainHeadingLine(line){
+ const h=line.match(/^(\s*#{1,6}\s+)(.*?)(\s*#*\s*)$/);
+ return h?h[1]+plainHeading(h[2]):line;
+}
 function parse(name,raw){
  const lines=raw.replace(/\r\n/g,'\n').split('\n');
  const root={id:name,file:name,title:name,level:0,start:0,body:[],children:[],parent:null};
@@ -126,9 +147,10 @@ function parse(name,raw){
    const lvl=h[1].length;
    while(stack.length>1 && stack[stack.length-1].level>=lvl) stack.pop();
    const parent=stack[stack.length-1];
-   let path=parent.id+' › '+h[2];
+   const title=plainHeading(h[2]);
+   let path=parent.id+' › '+title;
    seen[path]=(seen[path]||0)+1; if(seen[path]>1) path+=' #'+seen[path];
-   cur={id:path,file:name,title:h[2],level:lvl,heading:line,body:[],children:[],parent};
+   cur={id:path,file:name,title,level:lvl,heading:line,body:[],children:[],parent};
    parent.children.push(cur); stack.push(cur);
   } else cur.body.push(line);
  });
@@ -178,8 +200,17 @@ function nodeEl(n){
  const tw=document.createElement('span'); tw.className='twisty'; tw.textContent=n.children.length?'▾':'';
  tw.onclick=()=>{li.classList.toggle('collapsed');tw.textContent=li.classList.contains('collapsed')?'▸':'▾';};
  const cb=document.createElement('input'); cb.type='checkbox'; cb.className='form-check-input';
+ cb.title='Click to select this heading and its subheadings; Ctrl/Cmd-click or Shift-click for this heading only';
  const cid='cb'+Math.random().toString(36).slice(2); cb.id=cid; cb._node=n;
- cb.onchange=()=>{walk(n,x=>cb.checked?selected.add(x.id):selected.delete(x.id)); persist(); refreshChecks(); build();};
+ cb.onclick=e=>{
+  const only=e.ctrlKey||e.metaKey||e.shiftKey;
+  if(only){
+   const checked=!selected.has(n.id);
+   walk(n,x=>selected.delete(x.id));
+   if(checked) selected.add(n.id);
+  } else walk(n,x=>cb.checked?selected.add(x.id):selected.delete(x.id));
+  persist(); refreshChecks(); build();
+ };
  const lb=document.createElement('label'); lb.htmlFor=cid;
  lb.innerHTML=(n.level===0?'<span class="filehead">📄 '+esc(n.title)+'</span>':esc(delink(n.title)));
  const sz=document.createElement('span'); sz.className='size'; const len=(n.level?subtreeText(n):cleanText(files[n.file])).length;
@@ -193,13 +224,15 @@ function nodeEl(n){
 }
 function refreshChecks(){
  document.querySelectorAll('#tree input[type=checkbox]').forEach(cb=>{
-  const n=cb._node; let all=true,any=false; walk(n,x=>{selected.has(x.id)?any=true:all=false;});
-  cb.checked=all; cb.indeterminate=any&&!all;
+  const n=cb._node; let all=true,any=false,descendantSelected=false;
+  walk(n,x=>{if(selected.has(x.id)){any=true;if(x!==n)descendantSelected=true;}else all=false;});
+  cb.checked=selected.has(n.id)&&all; cb.indeterminate=any&&!all;
+  cb.closest('.node').classList.toggle('self-only',selected.has(n.id)&&!descendantSelected);
  });
 }
 function preview(n){
  $('prevTitle').textContent=n.level?delink(n.id):n.title;
- $('prevBody').textContent=delink(n.level?subtreeText(n):cleanText(files[n.file]));
+ $('prevBody').textContent=delink(shift(n.level?subtreeText(n):cleanText(files[n.file]),0));
  bootstrap.Modal.getOrCreateInstance($('prevModal')).show();
 }
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -210,7 +243,7 @@ function shift(text,delta){ // re-level headings so output nests under our own s
  return text.split('\n').map(l=>{
   const f=l.match(/^\s*(`{3,}|~{3,})/); if(f){fence=fence?null:1;return l;}
   if(fence) return l;
-  return l.replace(/^(#{1,6})(\s)/,(m,h,s)=>'#'.repeat(Math.min(6,Math.max(1,h.length+delta)))+s);
+  return plainHeadingLine(l).replace(/^(#{1,6})(\s)/,(m,h,s)=>'#'.repeat(Math.min(6,Math.max(1,h.length+delta)))+s);
  }).join('\n');
 }
 function emit(n,out,base){
