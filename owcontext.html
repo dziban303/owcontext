@@ -93,6 +93,7 @@ pre.preview{white-space:pre-wrap;max-height:50vh;overflow:auto;font-size:.85rem}
    </div></div>
 
    <button id="copyBtn" class="btn btn-success w-100 py-3 mb-2">COPY CONTEXT</button>
+   <button id="exportMd" class="btn btn-outline-success btn-sm w-100 mb-2">⬇ Export context as .md</button>
    <div id="stats" class="text-secondary small mb-2">Nothing selected</div>
    <textarea id="output" class="form-control" rows="16" readonly></textarea>
   </div>
@@ -353,6 +354,15 @@ $('filter').oninput=()=>{
   const hit=!q||li.dataset.id.toLowerCase().includes(q)||[...li.querySelectorAll('li')].some(c=>c.dataset.id.toLowerCase().includes(q));
   li.classList.toggle('hidden',!hit); if(q&&hit) li.classList.remove('collapsed');
  });
+};
+$('exportMd').onclick=()=>{
+ const t=$('output').value;
+ if(!t.trim()){alert('The context is empty. Select some headings first.');return;}
+ const d=new Date(),p=n=>String(n).padStart(2,'0');
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([t],{type:'text/markdown;charset=utf-8'}));
+ a.download=`context-${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.md`;
+ a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
 $('copyBtn').onclick=async()=>{
  build(); const t=$('output').value; if(!t) return;
