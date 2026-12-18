@@ -46,7 +46,7 @@ pre.preview{white-space:pre-wrap;max-height:50vh;overflow:auto;font-size:.85rem}
 <body>
 <div class="container-lg py-3">
  <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-  <h1 class="h4 m-0 me-auto d-flex align-items-center gap-2"><img src="./public/assets/owcontext-logo.png" alt="Logo" height="32">owcontext <span class="badge text-bg-secondary fw-normal small" alt="Version">v0.0.4</span>
+  <h1 class="h4 m-0 me-auto d-flex align-items-center gap-2"><img src="./public/assets/owcontext-logo.png" alt="Logo" height="32">owcontext <span class="badge text-bg-secondary fw-normal small" alt="Version">v0.0.5</span>
    <a href="https://github.com/dziban303/owcontext" target="_blank" rel="noopener" class="small fw-normal ms-1" title="GitHub repository">GitHub</a></h1>
   <select id="theme" class="form-select form-select-sm w-auto">
    <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
@@ -59,6 +59,7 @@ pre.preview{white-space:pre-wrap;max-height:50vh;overflow:auto;font-size:.85rem}
    <div class="card"><div class="card-body">
     <div class="d-flex flex-wrap gap-2 mb-2">
      <label class="btn btn-primary btn-sm mb-0">Load .md files<input id="fileInput" type="file" accept=".md,.markdown,.txt" multiple hidden></label>
+     <button id="reloadFiles" class="btn btn-outline-primary btn-sm" title="Re-read every loaded file from disk to pick up your edits">↻ Reload files</button>
      <button id="clearSel" class="btn btn-outline-secondary btn-sm">Clear selection</button>
      <button id="collapseAll" class="btn btn-outline-secondary btn-sm">Collapse all</button>
      <button id="forgetFiles" class="btn btn-outline-danger btn-sm ms-auto">Remove files</button>
@@ -283,12 +284,55 @@ async function addFiles(list){
  for(const f of list){ if(/\.(md|markdown|txt)$/i.test(f.name)) files[f.name]=await f.text(); }
  save(LS.files,files); render();
 }
+// ---------- file handles (lets "Reload files" re-read from disk without re-picking) ----------
+const canHandle='showOpenFilePicker' in window;
+let handles={};                         // name -> FileSystemFileHandle
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('owcontext',1);r.onupgradeneeded=()=>r.result.createObjectStore('h');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});
+async function saveHandles(){try{const db=await idb();const tx=db.transaction('h','readwrite');tx.objectStore('h').put(handles,'handles');}catch(e){console.warn(e)}}
+async function loadHandles(){try{const db=await idb();return await new Promise(res=>{const r=db.transaction('h').objectStore('h').get('handles');r.onsuccess=()=>res(r.result||{});r.onerror=()=>res({});});}catch{return{}}}
+loadHandles().then(h=>{handles=h;});
+async function addHandles(hs){
+ const list=[];
+ for(const h of hs){ if(h&&h.kind==='file'&&/\.(md|markdown|txt)$/i.test(h.name)){handles[h.name]=h;list.push(await h.getFile());} }
+ await saveHandles(); await addFiles(list);
+}
+async function reloadFiles(){
+ const btn=$('reloadFiles');
+ const names=Object.keys(files).filter(n=>handles[n]);
+ if(!canHandle||!names.length){ $('fileInput').click(); return; } // no saved links: fall back to the picker
+ btn.disabled=true; let ok=0; const missed=[];
+ for(const n of names){
+  try{
+   const h=handles[n];
+   if((await h.queryPermission({mode:'read'}))!=='granted' && (await h.requestPermission({mode:'read'}))!=='granted') throw 0;
+   files[n]=await (await h.getFile()).text(); ok++;
+  }catch{ missed.push(n); }
+ }
+ save(LS.files,files); render(); btn.disabled=false;
+ const notLinked=Object.keys(files).filter(n=>!handles[n]);
+ btn.textContent='✓ Reloaded '+ok; setTimeout(()=>btn.textContent='↻ Reload files',1500);
+ if(missed.length||notLinked.length) alert((missed.length?'Couldn\'t reload: '+missed.join(', ')+'\n':'')+(notLinked.length?'Load these once more with "Load .md files" so they can be reloaded later: '+notLinked.join(', '):''));
+}
+$('reloadFiles').onclick=reloadFiles;
+if(canHandle){
+ // Use the newer picker so we keep a link to each file
+ $('fileInput').closest('label').addEventListener('click',async e=>{
+  e.preventDefault();
+  try{ await addHandles(await showOpenFilePicker({multiple:true,types:[{description:'Markdown',accept:{'text/markdown':['.md','.markdown'],'text/plain':['.txt']}}]})); }
+  catch(err){ if(err.name!=='AbortError') console.warn(err); }
+ });
+}
 $('fileInput').onchange=e=>{addFiles(e.target.files);e.target.value='';};
 document.addEventListener('dragover',e=>e.preventDefault());
-document.addEventListener('drop',e=>{e.preventDefault();addFiles(e.dataTransfer.files);});
+document.addEventListener('drop',async e=>{
+ e.preventDefault();
+ const items=Array.from(e.dataTransfer.items||[]);
+ if(items.length&&items[0].getAsFileSystemHandle){ const hs=await Promise.all(items.map(i=>i.getAsFileSystemHandle())); await addHandles(hs); }
+ else addFiles(e.dataTransfer.files);
+});
 $('clearSel').onclick=()=>{selected.clear();persist();refreshChecks();build();};
 $('collapseAll').onclick=()=>document.querySelectorAll('#tree li').forEach(li=>{if(li.querySelector('ul')){li.classList.add('collapsed');li.querySelector('.twisty').textContent='▸';}});
-$('forgetFiles').onclick=()=>{if(confirm('Remove all loaded files from this page? (Your originals are untouched.)')){files={};save(LS.files,files);render();}};
+$('forgetFiles').onclick=()=>{if(confirm('Remove all loaded files from this page? (Your originals are untouched.)')){files={};save(LS.files,files);handles={};saveHandles();render();}};
 $('extra').value=load(LS.extra,'');
 $('extra').oninput=()=>{save(LS.extra,$('extra').value);build();};
 const opts=load(LS.opts,{stripFm:true,showSrc:false});
