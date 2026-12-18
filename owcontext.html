@@ -46,7 +46,7 @@ pre.preview{white-space:pre-wrap;max-height:50vh;overflow:auto;font-size:.85rem}
 <body>
 <div class="container-lg py-3">
  <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-  <h1 class="h4 m-0 me-auto d-flex align-items-center gap-2"><img src="./public/assets/owcontext-logo.png" alt="Logo" height="32">owcontext <span class="badge text-bg-secondary fw-normal small" alt="Version">v0.0.5</span>
+  <h1 class="h4 m-0 me-auto d-flex align-items-center gap-2"><img src="./public/assets/owcontext-logo.png" alt="Logo" height="32">owcontext <span class="badge text-bg-secondary fw-normal small" alt="Version">v0.0.6</span>
    <a href="https://github.com/dziban303/owcontext" target="_blank" rel="noopener" class="small fw-normal ms-1" title="GitHub repository">GitHub</a></h1>
   <select id="theme" class="form-select form-select-sm w-auto">
    <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
@@ -70,6 +70,8 @@ pre.preview{white-space:pre-wrap;max-height:50vh;overflow:auto;font-size:.85rem}
      <button id="presetLoad" class="btn btn-outline-primary btn-sm">Apply</button>
      <button id="presetSave" class="btn btn-outline-success btn-sm">Save current</button>
      <button id="presetDel" class="btn btn-outline-danger btn-sm">Delete</button>
+     <button id="presetExport" class="btn btn-outline-secondary btn-sm" title="Download all presets as a .json file">Export</button>
+     <label class="btn btn-outline-secondary btn-sm mb-0" title="Add presets from a .json file">Import<input id="presetImport" type="file" accept=".json,application/json" hidden></label>
     </div>
     <div id="drop" class="text-secondary small mb-2">Tip: you can also drag files onto this page. Files and checkboxes are remembered in this browser.</div>
     <div id="tree" class="tree"></div>
@@ -281,12 +283,13 @@ function build(){
 function persist(){save(LS.sel,[...selected]);}
 async function addFiles(list){
  list=Array.from(list||[]); // copy now: the picker's list is emptied when we reset it
- for(const f of list){ if(/\.(md|markdown|txt)$/i.test(f.name)) files[f.name]=await f.text(); }
+ for(const f of list){ if(/\.(md|markdown|txt)$/i.test(f.name)){ files[f.name]=await f.text(); liveFiles[f.name]=f; } }
  save(LS.files,files); render();
 }
 // ---------- file handles (lets "Reload files" re-read from disk without re-picking) ----------
 const canHandle='showOpenFilePicker' in window;
-let handles={};                         // name -> FileSystemFileHandle
+let handles={};
+let liveFiles={};                       // name -> File from this session (fallback for browsers without file links)                         // name -> FileSystemFileHandle
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('owcontext',1);r.onupgradeneeded=()=>r.result.createObjectStore('h');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});
 async function saveHandles(){try{const db=await idb();const tx=db.transaction('h','readwrite');tx.objectStore('h').put(handles,'handles');}catch(e){console.warn(e)}}
 async function loadHandles(){try{const db=await idb();return await new Promise(res=>{const r=db.transaction('h').objectStore('h').get('handles');r.onsuccess=()=>res(r.result||{});r.onerror=()=>res({});});}catch{return{}}}
@@ -298,20 +301,25 @@ async function addHandles(hs){
 }
 async function reloadFiles(){
  const btn=$('reloadFiles');
- const names=Object.keys(files).filter(n=>handles[n]);
- if(!canHandle||!names.length){ $('fileInput').click(); return; } // no saved links: fall back to the picker
+ const names=Object.keys(files);
+ if(!names.length){ alert('No files loaded yet.'); return; }
  btn.disabled=true; let ok=0; const missed=[];
  for(const n of names){
-  try{
-   const h=handles[n];
-   if((await h.queryPermission({mode:'read'}))!=='granted' && (await h.requestPermission({mode:'read'}))!=='granted') throw 0;
-   files[n]=await (await h.getFile()).text(); ok++;
-  }catch{ missed.push(n); }
+  let text=null;
+  const h=handles[n];
+  if(h){
+   try{
+    if((await h.queryPermission({mode:'read'}))!=='granted') await h.requestPermission({mode:'read'});
+    text=await (await h.getFile()).text();
+   }catch(e){ console.warn('handle',n,e); }
+  }
+  if(text===null && liveFiles[n]){ try{ text=await liveFiles[n].text(); }catch(e){ console.warn('file',n,e); } }
+  if(text===null){ missed.push(n); continue; }
+  files[n]=text; ok++;
  }
  save(LS.files,files); render(); btn.disabled=false;
- const notLinked=Object.keys(files).filter(n=>!handles[n]);
- btn.textContent='✓ Reloaded '+ok; setTimeout(()=>btn.textContent='↻ Reload files',1500);
- if(missed.length||notLinked.length) alert((missed.length?'Couldn\'t reload: '+missed.join(', ')+'\n':'')+(notLinked.length?'Load these once more with "Load .md files" so they can be reloaded later: '+notLinked.join(', '):''));
+ btn.textContent='✓ Reloaded '+ok+' of '+names.length; setTimeout(()=>btn.textContent='↻ Reload files',2000);
+ if(missed.length) alert('Couldn\'t re-read these from disk: '+missed.join(', ')+'\n\nLoad them once with "Load .md files" (or drag them in) and Reload will work for them from then on.'+(canHandle?'':'\n\nNote: this browser has file access turned off, so edited files can\'t be re-read. In Brave, open brave://flags/#file-system-access-api, set it to Enabled, relaunch, then load your files once more.'));
 }
 $('reloadFiles').onclick=reloadFiles;
 if(canHandle){
@@ -355,6 +363,28 @@ function fillPresets(){const s=$('presetSel');s.innerHTML='<option value="">Pres
 $('presetSave').onclick=()=>{const n=prompt('Preset name:');if(!n)return;presets[n]=[...selected];save(LS.presets,presets);fillPresets();$('presetSel').value=n;};
 $('presetLoad').onclick=()=>{const n=$('presetSel').value;if(!presets[n])return;selected=new Set(presets[n]);persist();refreshChecks();build();};
 $('presetDel').onclick=()=>{const n=$('presetSel').value;if(n&&confirm('Delete preset "'+n+'"?')){delete presets[n];save(LS.presets,presets);fillPresets();}};
+$('presetExport').onclick=()=>{
+ if(!Object.keys(presets).length){alert('No presets to export yet.');return;}
+ const blob=new Blob([JSON.stringify({app:'owcontext',type:'presets',version:1,presets},null,2)],{type:'application/json'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+ a.download='owcontext-presets-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+$('presetImport').onchange=async e=>{
+ const f=e.target.files[0];e.target.value='';if(!f)return;
+ let data;try{data=JSON.parse(await f.text());}catch{alert('That file isn\'t valid JSON.');return;}
+ const inc=(data&&typeof data.presets==='object')?data.presets:data;
+ const valid=Object.entries(inc||{}).filter(([k,v])=>k&&Array.isArray(v)&&v.every(x=>typeof x==='string'));
+ if(!valid.length){alert('No presets found in that file.');return;}
+ const clash=valid.filter(([k])=>presets[k]).map(([k])=>k);
+ let overwrite=true;
+ if(clash.length) overwrite=confirm('These presets already exist: '+clash.join(', ')+'\n\nOK = replace them with the imported ones\nCancel = keep yours (imported copies get " (imported)" added)');
+ for(const [k,v] of valid){
+  let n=k; if(presets[k]&&!overwrite){n=k+' (imported)';let i=2;while(presets[n])n=k+' (imported '+(i++)+')';}
+  presets[n]=v;
+ }
+ save(LS.presets,presets);fillPresets();
+ alert('Imported '+valid.length+' preset'+(valid.length>1?'s':'')+'.');
+};
 $('theme').value=localStorage.getItem(THEME_KEY)||'system';
 $('theme').onchange=()=>{localStorage.setItem(THEME_KEY,$('theme').value);applyTheme($('theme').value);};
 fillPresets(); render();
