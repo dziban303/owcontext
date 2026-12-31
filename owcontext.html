@@ -46,7 +46,7 @@ pre.preview{white-space:pre-wrap;max-height:50vh;overflow:auto;font-size:.85rem}
 <body>
 <div class="container-lg py-3">
  <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-  <h1 class="h4 m-0 me-auto d-flex align-items-center gap-2"><img src="./public/assets/owcontext-logo.png" alt="Logo" height="32">owcontext <span class="badge text-bg-secondary fw-normal small" alt="Version">v0.0.7</span>
+  <h1 class="h4 m-0 me-auto d-flex align-items-center gap-2"><img src="./public/assets/owcontext-logo.png" alt="Logo" height="32">owcontext <span class="badge text-bg-secondary fw-normal small" alt="Version">v0.0.8</span>
    <a href="https://github.com/dziban303/owcontext" target="_blank" rel="noopener" class="small fw-normal ms-1" title="GitHub repository">GitHub</a></h1>
   <select id="theme" class="form-select form-select-sm w-auto">
    <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
@@ -80,6 +80,11 @@ pre.preview{white-space:pre-wrap;max-height:50vh;overflow:auto;font-size:.85rem}
 
   <div class="col-lg-6">
    <div class="card mb-3"><div class="card-body">
+    <label class="form-label fw-semibold">Selected blocks <span class="text-secondary small">(in output order)</span></label>
+    <div id="selectedList" class="small" style="max-height:30vh;overflow:auto;min-height:4rem">Nothing selected yet.</div>
+   </div></div>
+
+   <div class="card mb-3"><div class="card-body">
     <label for="extra" class="form-label fw-semibold">Previous scene / additional context</label>
     <textarea id="extra" class="form-control" rows="6" placeholder="Anything else the chat needs to know: what happened last scene, what you want next…"></textarea>
     <div class="form-check mt-2">
@@ -103,6 +108,9 @@ pre.preview{white-space:pre-wrap;max-height:50vh;overflow:auto;font-size:.85rem}
 <div class="modal fade" id="prevModal" tabindex="-1"><div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
  <div class="modal-header"><h5 class="modal-title" id="prevTitle"></h5><button class="btn-close" data-bs-dismiss="modal"></button></div>
  <div class="modal-body"><pre class="preview" id="prevBody"></pre></div>
+ <div class="modal-footer">
+  <button id="copyBlockBtn" class="btn btn-success btn-lg w-100">Copy Block</button>
+ </div>
 </div></div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js"></script>
@@ -241,6 +249,11 @@ function preview(n){
  $('prevBody').textContent=delink(shift(n.level?subtreeText(n):cleanText(files[n.file]),0));
  bootstrap.Modal.getOrCreateInstance($('prevModal')).show();
 }
+$('copyBlockBtn').onclick=async()=>{
+ const t=$('prevBody').textContent; if(!t) return;
+ try{await navigator.clipboard.writeText(t);}catch{$('prevBody').select?.();document.execCommand('copy');}
+ const b=$('copyBlockBtn'); const orig=b.textContent; b.textContent='Copied ✓'; setTimeout(()=>b.textContent=orig,1500);
+};
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 // ---------- assembly ----------
@@ -252,25 +265,45 @@ function shift(text,delta){ // re-level headings so output nests under our own s
   return plainHeadingLine(l).replace(/^(#{1,6})(\s)/,(m,h,s)=>'#'.repeat(Math.min(6,Math.max(1,h.length+delta)))+s);
  }).join('\n');
 }
-function emit(n,out,base){
+function emit(n,out,base,labels){
  // whole subtree selected -> emit once
  let all=true; walk(n,x=>{if(!selected.has(x.id))all=false;});
- if(all && n.level>0){out.push(shift(subtreeText(n),base-n.level).trim());return;}
- if(n.level>0 && selected.has(n.id)){ out.push(shift([n.heading,ownText(n)].join('\n'),base-n.level).trim()); }
- n.children.forEach(c=>emit(c,out,(n.level>0&&selected.has(n.id))?base+(c.level-n.level):base));
+ if(all && n.level>0){
+  out.push(shift(subtreeText(n),base-n.level).trim());
+  labels.push({id:n.id,title:delink(n.title),file:n.file,full:true});
+  return;
+ }
+ if(n.level>0 && selected.has(n.id)){
+  out.push(shift([n.heading,ownText(n)].join('\n'),base-n.level).trim());
+  labels.push({id:n.id,title:delink(n.title),file:n.file,full:false});
+ }
+ n.children.forEach(c=>emit(c,out,(n.level>0&&selected.has(n.id))?base+(c.level-n.level):base,labels));
 }
 function build(){
  const parts=['# Context'];
+ const labels=[];
  for(const name of Object.keys(trees).sort()){
   const root=trees[name]; const out=[];
   let all=true; walk(root,x=>{if(!selected.has(x.id))all=false;});
-  if(all){ out.push(shift(cleanText(files[name]).trim(),1)); }
-  else root.children.forEach(c=>emit(c,out,3));
+  if(all){
+   out.push(shift(cleanText(files[name]).trim(),1));
+   labels.push({id:name,title:name.replace(/\.md$/i,''),file:name,full:true});
+  }
+  else root.children.forEach(c=>emit(c,out,3,labels));
   const nonEmpty=out.filter(Boolean);
   if(nonEmpty.length){
    if($('showSrc').checked) parts.push('## From '+name.replace(/\.md$/i,''));
    parts.push(...nonEmpty);
   }
+ }
+ // update selected list
+ const list=$('selectedList');
+ if(!labels.length){
+  list.innerHTML='Nothing selected yet.';
+ } else {
+  list.innerHTML='<ol class="mb-0 ps-3">'+labels.map(l=>
+   '<li class="mb-1" title="'+esc(l.id)+'">'+esc(l.title)+(l.full?'':' <span class="text-secondary">(own text only)</span>')+'</li>'
+  ).join('')+'</ol>';
  }
  const extra=$('extra').value.trim();
  if(extra) parts.push('## Previous Scene / Additional Context\n\n'+extra);
